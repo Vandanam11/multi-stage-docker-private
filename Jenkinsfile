@@ -1,8 +1,9 @@
+
 pipeline {
     agent any
 
     environment {
-        DOCKER_IMAGE = "kubesharan/multi-stage-docker-private"
+        DOCKER_IMAGE = "mvandana5440/docker-private"
         DOCKER_TAG = "latest"
     }
 
@@ -71,4 +72,3 @@ pipeline {
         }
     }
 }
-
