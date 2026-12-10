@@ -1,0 +1,15 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: docker-demo-job
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      imagePullSecrets:
+        - name: dockerhub-secret
+      restartPolicy: Never
+      containers:
+        - name: docker-demo
+          image: mvandana5440/docker-private:latest
+          imagePullPolicy: Always
