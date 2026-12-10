@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -11,7 +12,14 @@ pipeline {
 
     stages {
 
-        // 1. Build Docker Image
+        // 1. Checkout GitHub
+        stage('Git Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        // 2. Build Docker Image
         stage('Build Docker Image') {
             steps {
                 echo 'Building Multi-Stage Docker Image'
@@ -22,7 +30,7 @@ pipeline {
             }
         }
 
-        // 2. Test Docker Image
+        // 3. Test Docker Image
         stage('Test Docker Image') {
             steps {
                 echo 'Testing Docker Image'
@@ -33,50 +41,45 @@ pipeline {
             }
         }
 
-        // 3. Retrieve Credentials and Docker Login
+        // 4. Docker Login using AWS Secrets Manager
         stage('Docker Login using AWS Secrets Manager') {
             steps {
-                echo 'Retrieving Docker Hub credentials from AWS Secrets Manager'
+                echo 'Retrieving Docker Hub credentials'
 
                 sh '''
                     set +x
                     set -e
 
-                    # Retrieve secret from AWS Secrets Manager
                     SECRET_JSON=$(aws secretsmanager get-secret-value \
                         --secret-id "$SECRET_NAME" \
                         --region "$AWS_REGION" \
                         --query SecretString \
                         --output text)
 
-                    # Extract username and password
                     DOCKER_USER=$(echo "$SECRET_JSON" | jq -r '.username')
                     DOCKER_PASS=$(echo "$SECRET_JSON" | jq -r '.password')
 
-                    # Validate credentials
-                    if [ -z "$DOCKER_USER" ] || [ "$DOCKER_USER" = "null" ] || \
+                    if [ -z "$DOCKER_USER" ] || [ "$DOCKER_USER" = "null" ] ||
                        [ -z "$DOCKER_PASS" ] || [ "$DOCKER_PASS" = "null" ]; then
                         echo "ERROR: Docker credentials are missing"
                         exit 1
                     fi
 
-                    # Login to Docker Hub
                     echo "$DOCKER_PASS" | docker login \
                         --username "$DOCKER_USER" \
                         --password-stdin
 
                     echo "Docker Hub login successful"
 
-                    # Remove temporary shell variables
                     unset SECRET_JSON DOCKER_USER DOCKER_PASS
                 '''
             }
         }
 
-        // 4. Push Docker Image
+        // 5. Push Docker Image
         stage('Push to Docker Hub') {
             steps {
-                echo 'Pushing Docker Image to Docker Hub'
+                echo 'Pushing Docker Image'
 
                 sh '''
                     docker push ${DOCKER_IMAGE}:${DOCKER_TAG}
@@ -84,10 +87,42 @@ pipeline {
             }
         }
 
-        // 5. Docker Cleanup
+        // 6. Deploy to Kubernetes
+        stage('Deploy to Kubernetes') {
+            steps {
+                echo 'Deploying Docker Image to Kubernetes'
+
+                sh '''
+                    set -e
+
+                    kubectl get nodes
+
+                    kubectl get secret dockerhub-secret -n default
+
+                    kubectl delete job docker-demo-job \
+                        -n default --ignore-not-found=true --wait=true
+
+                    kubectl apply -f docker-job.yaml
+
+                    kubectl wait \
+                        --for=condition=complete \
+                        job/docker-demo-job \
+                        -n default \
+                        --timeout=120s
+
+                    echo "Kubernetes Job completed successfully"
+
+                    kubectl get pods -n default
+
+                    kubectl logs job/docker-demo-job -n default
+                '''
+            }
+        }
+
+        // 7. Docker Cleanup
         stage('Docker Cleanup') {
             steps {
-                echo 'Cleaning unused Docker images and build cache'
+                echo 'Cleaning unused Docker resources'
 
                 sh '''
                     docker image prune -f
@@ -104,11 +139,11 @@ pipeline {
         }
 
         success {
-            echo 'Docker image successfully built, tested and pushed!'
+            echo 'Docker image built, tested, pushed and deployed successfully!'
         }
 
         failure {
-            echo 'Pipeline failed. Please check the Jenkins console output.'
+            echo 'Pipeline failed. Check Jenkins Console Output.'
         }
     }
 }
